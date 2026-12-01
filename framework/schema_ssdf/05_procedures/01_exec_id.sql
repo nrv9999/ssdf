@@ -81,8 +81,8 @@ else
 end if;
 
 insert into ssdf.exec_log (id_batch, id, startdate, executed, command)
-select _id_batch, _id, CURRENT_TIMESTAMP, 'running', _cmd
-RETURNING CURRENT_TIMESTAMP into _strt_dt;
+select _id_batch, _id, clock_timestamp(), 'running', _cmd
+RETURNING startdate into _strt_dt;
 
 declare _rowcount bigint;
 BEGIN
@@ -97,7 +97,7 @@ GET DIAGNOSTICS _rowcount = ROW_COUNT;
 
 update ssdf.exec_log
 set executed = 'done'
-	, enddate = CURRENT_TIMESTAMP
+	, enddate = clock_timestamp()
 	, row_count = _rowcount
 where id_batch = _id_batch and id = _id and startdate = _strt_dt;
 
@@ -105,6 +105,7 @@ EXCEPTION
     WHEN OTHERS THEN
 		update ssdf.exec_log
 		set executed = 'error'
+			, enddate = clock_timestamp()
 			, _SQLSTATE = SQLSTATE
 			, _SQLERRM = SQLERRM
 		where id_batch = _id_batch and id = _id and startdate = _strt_dt;

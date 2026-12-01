@@ -19,6 +19,7 @@
 import argparse
 import logging
 import sys
+import threading
 from pathlib import Path
 
 import psycopg
@@ -70,6 +71,7 @@ def reset():
         return
     with _conn() as conn:
         conn.execute("truncate ssdf.batch_log, ssdf.exec_log, ssdf.dbg, ssdf.flow_rep_dttm, ssdf.flow_rep_dttm_clc")
+        conn.execute("delete from ssdf.setting where settng in ('max_parallel_points', 'max_parallel_points_polling')")
 
 
 def run(mode, **kwargs):
@@ -233,8 +235,79 @@ def admin_fault():
         conn.execute("delete from ssdf.batch_log where id_batch = 999")
 
 
+def max_concurrency(batches):
+    """Максимум одновременно исполнявшихся точек по интервалам exec_log."""
+    with _conn() as conn:
+        r = conn.execute("""
+            select max(c) as mx from (
+                select (select count(*) from ssdf.exec_log l2
+                        where l2.id_batch = any(%s)
+                          and l2.startdate <= l1.startdate
+                          and coalesce(l2.enddate, l2.startdate) > l1.startdate) c
+                from ssdf.exec_log l1 where l1.id_batch = any(%s)
+            ) t
+        """, (batches, batches)).fetchone()
+        return r["mx"] or 0
+
+
+def parallel_limit_one():
+    """max_parallel_points=1: точки строго последовательны (хвосты подхватываются
+    после каждого завершения), результат strict-прогона не меняется."""
+    with _conn() as conn:
+        conn.execute("insert into ssdf.setting values ('max_parallel_points', '1'), ('max_parallel_points_polling', '1')")
+    b = run("strict")
+    d = results(b)
+    plan_is(d, ALL)
+    expect(d, AMS, None, False, log_rows=0)
+    expect(d, PAYMENT, "error", True)
+    expect(d, DWH_DEBT, "error", True)
+    assert sum(r["executed"] == "done" for r in d.values()) == 11
+    assert max_concurrency([b]) == 1, "при лимите 1 точки не должны пересекаться во времени"
+
+
+def parallel_limit_two():
+    """max_parallel_points=2: не более двух точек одновременно, результат тот же."""
+    with _conn() as conn:
+        conn.execute("insert into ssdf.setting values ('max_parallel_points', '2'), ('max_parallel_points_polling', '1')")
+    b = run("strict")
+    d = results(b)
+    plan_is(d, ALL)
+    expect(d, AMS, None, False, log_rows=0)
+    assert sum(r["executed"] == "done" for r in d.values()) == 11
+    mc = max_concurrency([b])
+    assert 1 <= mc <= 2, f"ожидалось не более 2 одновременных точек, получено {mc}"
+
+
+def two_dispatchers_limit():
+    """Два параллельных диспетчера, глобальный лимит 1: оба батча выполняются,
+    суммарно не более одной точки одновременно (ожидание слотов через поллинг)."""
+    with _conn() as conn:
+        conn.execute("insert into ssdf.setting values ('max_parallel_points', '1'), ('max_parallel_points_polling', '1')")
+    batches, errors = [], []
+
+    def worker():
+        try:
+            batches.append(run("strict"))
+        except Exception as e:
+            errors.append(e)
+
+    ts = [threading.Thread(target=worker) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert not errors, f"диспетчер упал: {errors}"
+    assert len(batches) == 2 and batches[0] != batches[1], "ожидались два разных батча"
+    for b in batches:
+        d = results(b)
+        plan_is(d, ALL)
+        assert sum(r["executed"] == "done" for r in d.values()) == 11
+    assert max_concurrency(batches) == 1, "глобальный лимит 1 нарушен двумя диспетчерами"
+
+
 SCENARIOS = [strict_full, full_full, dests_stop, procs_filter,
-             start_ids_debt, partial_refresh, no_rep_dttm, excls_exclude, admin_fault]
+             start_ids_debt, partial_refresh, no_rep_dttm, excls_exclude,
+             admin_fault, parallel_limit_one, parallel_limit_two, two_dispatchers_limit]
 
 
 def main():

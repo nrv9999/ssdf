@@ -25,14 +25,14 @@
 \i schema_ssdf/03_views/04_vw_dest_rep_dttm.sql
 
 \echo Installing functions...
-\i schema_ssdf/04_functions/01_get_for_resource.sql
 \i schema_ssdf/04_functions/03_list_running.sql
 \i schema_ssdf/04_functions/04_close_running.sql
 
 \echo Installing procedures...
 \i schema_ssdf/05_procedures/01_exec_id.sql
-\i schema_ssdf/05_procedures/04_wait_for_resource.sql
 -- 02_exec_batch_from_id / 03_exec_flow live in 05_procedures/!ARCHIVE:
 -- superseded by the Python launcher (framework/python/ssdf.py), kept for reference only
+-- get_for_resource / wait_for_resource stubs removed: the parallelism limit lives
+-- in the Python launcher (ssdf.setting: max_parallel_points, max_parallel_points_polling)
 
 \echo SSDF framework installed successfully.

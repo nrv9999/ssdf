@@ -78,14 +78,14 @@ view has following calculated fields:
 - `vw_ordr` - first number, at that point can be already executed.
 - `vw_ordr_max` - last number, at that point can be executed.
 
-So we can see, order of execution is undefined. On the idea, it resolves at moment of execution by the available resources/priorites of the points. Degree of parallelism undefined for now (for future: wiil can be set by setting)\
+So we can see, order of execution is undefined. On the idea, it resolves at moment of execution by the available resources/priorites of the points. Degree of parallelism is set by `ssdf.setting` (`max_parallel_points`, default 4; the limit is global over all running batches)\
 `priority` using in case when we can launch, 2 points for example, but have only 1 free thread - so point with higher 'priority' will be.\
 
 Load modes: "strict" or "full". Difference between then is in what in "strict" mode point is executed when all of it dependencies are executed in current batch (or have newer rep date) and in "full" mode only one dependencie (executed or has newer rep date) is enough.\
 Handling errors: errors handles as excluded from flow points - dependents are disabled according to the load mode politics.
 
 ### Python launcher
-`framework/python/ssdf.py`_/opt/ssdf/ssdf.py
+`framework/python/ssdf.py`_/opt/ssdf/default/ssdf.py
 
 Parameters:
 - `--mode` - "strict" or "full" (see Load modes above).
@@ -98,7 +98,7 @@ Parameters:
 
 some internals\
 the launcher calculates the closure of points to run (by dependencies and rep dates) and writes the plan into table `ssdf.batch_log` for current batch.\
-Then it executes points in waves: each point runs in its own thread with its own client connection, via `ssdf.exec_id`.\
+Then it executes points: each point runs in its own thread with its own client connection, via `ssdf.exec_id`. A point starts when all its inputs inside the batch are finished; after every completion the launcher re-checks pending points (tails and newly ready ones, ordered by priority) and launches as many as the global limit allows (`ssdf.setting`: `max_parallel_points`, default 4, counted over all batches; when the limit is hit and nothing of its own runs anymore, it waits `max_parallel_points_polling` seconds, default 5, and re-checks).\
 In case when the launcher see the error in runned code - it disables all related points of data flow (according to load mode politics - strict or full).\
 Batch state transitions are serialized with a PostgreSQL advisory lock; the points themselves execute outside the lock, in parallel.\
 \
@@ -106,7 +106,7 @@ Batch state transitions are serialized with a PostgreSQL advisory lock; the poin
 Logs:
 - `select * from ssdf.exec_log el order by startdate desc;` - log of SQL code execution
 - `select * from ssdf.batch_log order by id_batch desc, vw_ordr, priority, id;` - plan and state of points per batch
-- `select * from ssdf.dbg order by msg;` - trace of the wave walker
+- `select * from ssdf.dbg order by msg;` - trace of the dispatcher
 
 ### examples
 adding horizon:
