@@ -18,6 +18,8 @@ import threading
 
 import psycopg
 
+from ssdf_conn import load_conninfo
+
 log = logging.getLogger("ssdf")
 
 LOCK_NAME = "ssdf_exec_batch_from_id_lock"
@@ -367,7 +369,7 @@ def main():
     p.add_argument("--dests", nargs="+", metavar="NAME:TIER", help="destinations not to generate the flow after")
     p.add_argument("--excls", nargs="+", metavar="NAME:TIER", help="points to exclude")
     p.add_argument("--no-rep-dttm", action="store_true", help="do not use rep dates for dependency calculation")
-    p.add_argument("--dbname", required=True)
+    p.add_argument("--dbname", help="target database (default: ssdf.toml next to the script, else libpq environment)")
     p.add_argument("--host")
     p.add_argument("--port", type=int)
     p.add_argument("--user")
@@ -375,13 +377,7 @@ def main():
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(threadName)s %(levelname)s %(message)s")
 
-    conninfo = {"dbname": args.dbname}
-    if args.host:
-        conninfo["host"] = args.host
-    if args.port:
-        conninfo["port"] = args.port
-    if args.user:
-        conninfo["user"] = args.user
+    conninfo = load_conninfo(args)
 
     exec_flow(conninfo, args.mode, args.procs, args.start_ids,
               _parse_points(args.dests), _parse_points(args.excls), not args.no_rep_dttm)

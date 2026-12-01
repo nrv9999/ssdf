@@ -3,8 +3,10 @@
 
 Запуск из корня репозитория:
     python3 example/test/python/all_execs.py [--no-reset]
-или после установки в /opt/ssdf (см. install.sh в корне репозитория):
-    python3 /opt/ssdf/test/example/all_execs.py [--no-reset]
+или после установки в /opt/ssdf/<instance> (см. install.sh в корне репозитория):
+    python3 /opt/ssdf/<instance>/test/example/all_execs.py [--no-reset]
+
+Подключение — как у лаунчера: ssdf.toml рядом с найденным ssdf.py, иначе demo.
 
 По умолчанию каждый сценарий сбрасывает лог-таблицы ssdf; --no-reset оставляет состояние
 между прогонами (для инспекции/отладки — ожидания сценариев рассчитаны на чистое состояние,
@@ -22,7 +24,7 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-# repo layout: <root>/framework/python/ssdf.py; installed: /opt/ssdf/ssdf.py (test in /opt/ssdf/test/example)
+# repo layout: <root>/framework/python/ssdf.py; installed: /opt/ssdf/<instance>/ssdf.py (test in <instance>/test/example)
 _HERE = Path(__file__).resolve()
 for _cand in (_HERE.parents[3] / "framework" / "python", _HERE.parents[2], _HERE.parents[1]):
     if (_cand / "ssdf.py").exists():
@@ -32,6 +34,7 @@ else:
     raise SystemExit("ssdf.py не найден ни в layout репозитория, ни рядом с test/")
 import ssdf
 import ssdf_admin_clean_err_tail
+from ssdf_conn import load_conninfo
 
 CONNINFO = {"dbname": "demo"}
 RESET = True
@@ -235,11 +238,13 @@ SCENARIOS = [strict_full, full_full, dests_stop, procs_filter,
 
 
 def main():
-    global RESET
+    global RESET, CONNINFO
     p = argparse.ArgumentParser(description="Прогоны диспетчера ssdf.py на demo-легенде")
     p.add_argument("--no-reset", action="store_true",
                    help="не очищать лог-таблицы ssdf между прогонами (ожидания рассчитаны на чистое состояние)")
     args = p.parse_args()
+    CONNINFO = load_conninfo(args)
+    CONNINFO.setdefault("dbname", "demo")
     RESET = not args.no_reset
     logging.basicConfig(level=logging.WARNING)
     failed = []

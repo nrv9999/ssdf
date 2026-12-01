@@ -1,0 +1,9 @@
+# Default connection for this ssdf installation.
+# CLI flags (--dbname/--host/--port/--user) override these values; omitted keys
+# fall back to libpq environment/defaults (PGDATABASE, PGSERVICE, ...).
+# Uncomment and set what you need:
+[connection]
+# dbname = "demo"
+# host = "localhost"
+# port = 5432
+# user = "etl"

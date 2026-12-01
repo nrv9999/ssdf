@@ -18,6 +18,8 @@ import sys
 import psycopg
 from psycopg.rows import dict_row
 
+from ssdf_conn import load_conninfo
+
 LIST_SQL = """
 select row_number() over (order by b.id_batch, b.id)::int as num,
     b.id_batch, b.id, f.source, f.dest, b.startdate
@@ -63,19 +65,13 @@ def close_running(conn, nums):
 
 def main():
     p = argparse.ArgumentParser(description="Закрытие зависших running-точек (system fault)")
-    p.add_argument("--dbname", required=True)
+    p.add_argument("--dbname", help="target database (default: ssdf.toml next to the script, else libpq environment)")
     p.add_argument("--host")
     p.add_argument("--port", type=int)
     p.add_argument("--user")
     args = p.parse_args()
 
-    conninfo = {"dbname": args.dbname}
-    if args.host:
-        conninfo["host"] = args.host
-    if args.port:
-        conninfo["port"] = args.port
-    if args.user:
-        conninfo["user"] = args.user
+    conninfo = load_conninfo(args)
 
     with psycopg.connect(**conninfo, autocommit=True, row_factory=dict_row) as conn:
         rows = list_running(conn)

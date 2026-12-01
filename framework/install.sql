@@ -28,7 +28,6 @@
 \i schema_ssdf/04_functions/01_get_for_resource.sql
 \i schema_ssdf/04_functions/03_list_running.sql
 \i schema_ssdf/04_functions/04_close_running.sql
-\i schema_ssdf/04_functions/05_get_dbname.sql
 
 \echo Installing procedures...
 \i schema_ssdf/05_procedures/01_exec_id.sql

@@ -5,7 +5,7 @@ tool/framework for realization of the SQL data flow (ETL): the flow is described
 
 ### Requirements
 - PostgreSQL (tested on 18).
-- Python 3 with [psycopg](https://www.psycopg.org/) (v3) - the PostgreSQL driver for Python. Install it however you prefer (system package manager, pip, etc.).
+- Python 3.11+ with [psycopg](https://www.psycopg.org/) (v3) - the PostgreSQL driver for Python. Install it however you prefer (system package manager, pip, etc.). 3.11+ is for tomllib - the launcher reads its default connection from `ssdf.toml`.
 
 ### deploying
 **SQL part - apply install.sql via psql yourself.** The installers use `\i` with relative paths, so run them from their own directories ("demo" is just the example name).
@@ -23,14 +23,16 @@ Notice: probably you will need provide special authorization to psql, by options
 
 Uninstall SQL: `example/uninstall.sql` first (removes the example flow/horizon rows and drops `smpl_dwh`), then `framework/uninstall.sql` (drops `ssdf` — all logs and history go with it, irreversible).
 
-**Python launcher** - `install.sh` puts executable `.py` scripts into `/opt/ssdf` (they carry a `#!/usr/bin/env python3` shebang and the exec bit, so they run directly, no wrappers). It does not touch the database.
+**Python launcher** - `install.sh` puts executable `.py` scripts into `/opt/ssdf/<instance>` (they carry a `#!/usr/bin/env python3` shebang and the exec bit, so they run directly, no wrappers). No instance name means `default`; several instances can coexist, each with its own default connection in `ssdf.toml` next to the scripts. It does not touch the database.
 ```
 chmod +x install.sh           # make the installer executable
-sudo ./install.sh             # call as /opt/ssdf/ssdf.py
+sudo ./install.sh             # call as /opt/ssdf/default/ssdf.py
 sudo ./install.sh --path      # + symlinks in /usr/local/bin: ssdf.py callable from any folder
+sudo ./install.sh prod --dbname dwh --host db2         # another instance: run from /opt/ssdf/prod
 ```
-Uninstall: `chmod +x uninstall.sh` then `sudo ./uninstall.sh` (removes `/opt/ssdf` and the `/usr/local/bin` symlinks).
-Without install, from the project: `python3 framework/python/ssdf.py ...` (psycopg must be importable).
+Connection flags (`--dbname/--host/--port/--user`) write the instance `ssdf.toml` non-interactively. Without flags the installer asks for dbname/host/port/user: Enter skips a value (the current one, shown in brackets, is kept); skipping everything keeps the existing config or copies the commented template `framework/python/ssdf.toml`; non-TTY stdin skips the step. Edit `ssdf.toml` by hand anytime. Only one installation can own the `/usr/local/bin` symlinks (`ssdf.py`, `ssdf_admin_clean_err_tail.py`): `--path` is refused while another instance owns them; other instances run from their own folder (`cd /opt/ssdf/prod && ./ssdf.py ...`).
+Uninstall: `chmod +x uninstall.sh` then `sudo ./uninstall.sh [instance]` (no name - `default`, `--all` - every instance); removes the instance folder and its `/usr/local/bin` symlinks.
+Without install, from the project: `python3 framework/python/ssdf.py ...` (psycopg must be importable; an optional `framework/python/ssdf.toml` gives the default connection).
 
 ### short description
 project includes SQL/Python code of the tool, sample data flow, and sample DWH for sample data flow.\
@@ -92,7 +94,7 @@ Parameters:
 - `--dests` - destinations (name:tier), that is will not generate data flow after them.
 - `--excls` - points (name:tier), to be excluded from executing data flow.
 - `--no-rep-dttm` - do not use rep date for calculating dependecies (if given, it will be considered only dependencies, runned in the batch). Rep dates are still recorded - the flag only excludes them from the calculation.
-- connection options: `--dbname` (default "demo"), `--host`, `--port`, `--user`.
+- connection options: `--dbname`, `--host`, `--port`, `--user` - all optional. Resolution: CLI flags > `ssdf.toml` (`[connection]`, next to the scripts) > libpq environment/defaults (`PGDATABASE`, `PGSERVICE`, ...).
 
 some internals\
 the launcher calculates the closure of points to run (by dependencies and rep dates) and writes the plan into table `ssdf.batch_log` for current batch.\
@@ -127,7 +129,7 @@ call ssdf.exec_id(0, 25, _d);
 end
 $$;
 ```
-executing flow (with `--path`; otherwise `/opt/ssdf/ssdf.py`, or from the project `python3 framework/python/ssdf.py`):
+executing flow (with `--path`; otherwise `/opt/ssdf/default/ssdf.py`, or from the project `python3 framework/python/ssdf.py`):
 ```
 # full flow in strict mode
 ssdf.py --mode strict
@@ -140,12 +142,12 @@ ssdf.py --mode full --procs Collection
 # process "Collection" in strict mode
 ssdf.py --mode strict --procs Collection
 ```
-test scenarios (need the example DWH): `example/test/python/all_execs.py`, installed as `/opt/ssdf/test/example/all_execs.py`:
+test scenarios (need the example DWH): `example/test/python/all_execs.py`, installed as `/opt/ssdf/default/test/example/all_execs.py`:
 ```
-/opt/ssdf/test/example/all_execs.py             # resets ssdf log tables between runs
-/opt/ssdf/test/example/all_execs.py --no-reset  # keep state between runs (for inspection; expectations assume a clean state)
+/opt/ssdf/default/test/example/all_execs.py             # resets ssdf log tables between runs
+/opt/ssdf/default/test/example/all_execs.py --no-reset  # keep state between runs (for inspection; expectations assume a clean state)
 ```
-The test script finds `ssdf.py` both in the repo layout and in `/opt/ssdf` (test in `/opt/ssdf/test/example`).
+The test script finds `ssdf.py` both in the repo layout and in `/opt/ssdf/<instance>` (test in `<instance>/test/example`). The test connects like the launcher: `ssdf.toml` next to the found `ssdf.py`, else `demo`.
 
 ### admin: cleaning stuck points
 User errors in SQL workload are handled by `ssdf.exec_id` itself (the point becomes error and dependents are disabled). But a system fault (network drop, server reboot, launcher crash) can leave points in `ssdf.batch_log.executed='running'` without a live thread. Such tails are closed manually, as error with 'system fault'.
