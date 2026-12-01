@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the ssdf Python scripts into /opt/ssdf/<instance> as executable .py
 # files (shebang #!/usr/bin/env python3 + exec bit), so they run directly:
-#   /opt/ssdf/default/ssdf.py --mode strict
+#   /opt/ssdf/default/ssdf.py --reload-mode complete
 # Several installations (instances) can coexist, each with its own default
 # connection in ssdf.toml next to the scripts. No instance name -> "default".
 # The database is NOT touched: apply framework/install.sql and example/install.sql

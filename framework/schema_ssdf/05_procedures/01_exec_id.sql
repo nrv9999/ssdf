@@ -10,6 +10,8 @@ _stf2 char(2);
 _dest ssdf.point;
 _cond_col text;
 _horizon text;
+_cond_lo text;
+_cond_hi text;
 _dest_id_batch bool = false;
 _dest_LoadDate bool = false;
 _dest_UPDATE_DTTM bool = false;
@@ -20,7 +22,7 @@ begin
 
 drop table if exists tmp_clmn;
 
-select "type", "source", dest, dest_tier_f, cond_col, horizon into _type, _source, _stf1, _stf2, _cond_col, _horizon from ssdf.vw_flow where id = _id;
+select "type", "source", dest, dest_tier_f, cond_col, horizon into _type, _source, _stf1, _stf2, _cond_col, _horizon from ssdf.vw_flow_1 where id = _id;
 
 _dest = (_stf1, _stf2)::ssdf.point;
 
@@ -42,13 +44,22 @@ WHERE table_name = split_part(_dest."name", '.', -1) and table_schema = split_pa
 
 -- rep date of the inputs: min over deps' watermarks, null until all of them are known
 _rep_date = (select case when bool_and(dttm is not null) then min(dttm) end
-	from ssdf.vw_dest_rep_dttm where p in (select unnest(deps) from ssdf.flow f where f.id = _id));
+	from ssdf.vw_dest_rep_dttm where p in (select unnest(deps) from ssdf.vw_flow_1 f where f.id = _id));
 
 if _type = 'StrtF' then
 	_cmd = FORMAT('select %s()', _source);
 elsif _type = 'P' then
 	_cmd = FORMAT('call %s(%s)', _source, _id_batch);
 ELSIF _type = 'V' then
+	-- id horizon (id/id_end set): numeric bounds, null side opens to bigint min/max;
+	-- otherwise datetime bounds with the 1900/2220 defaults
+	select case when id is not null or id_end is not null then coalesce(id::text, '-9223372036854775808')
+			else '''' || coalesce(dttm, '1900-01-01')::text || '''' end,
+		case when id is not null or id_end is not null then coalesce(id_end::text, '9223372036854775807')
+			else '''' || coalesce(dttm_end, '2220-01-01')::text || '''' end
+	into _cond_lo, _cond_hi
+	from ssdf.horizon where "name" = _horizon;
+
 	create temp table tmp_clmn as
 	SELECT column_name
 	FROM information_schema.columns
@@ -61,8 +72,7 @@ ELSIF _type = 'V' then
 		and column_name not in ('id_batch', 'loaddate', 'update_dttm', 'rep_date');
 
 	_cmd = FORMAT('delete from %s
-where %s between %s and %s;', _dest."name", _cond_col, (select '''' || coalesce(dttm, '1900-01-01')::text || '''' from ssdf.horizon where "name" = _horizon)
-	, (select '''' || coalesce(dttm_end, '2220-01-01')::text || '''' from ssdf.horizon where "name" = _horizon)) || '
+where %s between %s and %s;', _dest."name", _cond_col, _cond_lo, _cond_hi) || '
 
 '
 		|| FORMAT('insert into %s(%s%s%s%s%s)
@@ -74,8 +84,7 @@ where %s between %s and %s;', _dest."name", case when _dest_id_batch then 'id_ba
 	, case when _dest_id_batch then _id_batch::text || ', ' else '' end, case when _dest_loadDate then '''' || CURRENT_TIMESTAMP::text || ''', ' else '' end
 	, case when _dest_UPDATE_DTTM then '''' || CURRENT_TIMESTAMP::text || ''', ' else '' end, case when _dest_REP_DATE then '''' || _rep_date::text || ''', ' else '' end
 	, (select string_agg(column_name, ', ' order by column_name) from tmp_clmn), _source
-	, _cond_col, (select '''' || coalesce(dttm, '1900-01-01')::text || '''' from ssdf.horizon where "name" = _horizon)
-	, (select '''' || coalesce(dttm_end, '2220-01-01')::text || '''' from ssdf.horizon where "name" = _horizon));
+	, _cond_col, _cond_lo, _cond_hi);
 else
 	_cmd = 'select pg_sleep(random()*(10-1)+1);';
 end if;

@@ -62,10 +62,12 @@ select smpl_dwh.uf_sa_wait_contact_collection_event()
 ```
 so, as you see, function should return apropriate REP DATE; `ssdf.exec_id` stores it in `ssdf.flow_rep_dttm`. Destination of a StrtF point is the sources of the next-in-chain points of the flow; it needed for passing REP DATE higher by flow.
 \
-The horizon table `ssdf.horizon` (for now, only ddtm's is functional)\. `ssdf.exec_id` uses it for constructing datetime condition on target SQL.
+The horizon table `ssdf.horizon`\. `ssdf.exec_id` uses it for constructing the filter condition (`cond_col between ... and ...`) on target SQL of V-points. Datetime bounds `dttm`/`dttm_end` by default (null side: 1900-01-01 / 2220-01-01). If `id` or `id_end` is set - it is an id-horizon: numeric bounds `id`/`id_end` are used instead of dates (null side opens to bigint min/max); id wins over datetimes.
 \
 Also, as you can see, tool have one mini feature - tier of the point of data flow. What is this?\
 For example, you have big table, which builds for many stages. Tier of the point uses special type - `ssdf.point` - with 2 fields - name of table and building stage of it. So, you can address each stage of building of the table for further using it as dependencie. If you want address final stage, use "f" (only in dependencies, in targets you only use numbers, because "f" calculates at moment (as last existing stage).\
+\
+A point is uniquely its NAME:TIER (`ssdf.flow` has `UNIQUE (dest, dest_tier)` - one builder per stage), so NAME:TIER addresses it unambiguously (including "f"). Each stage is an independent point and lists its deps explicitly; for economy the flag `sync_object` (default false) makes all previous stages of the same dest implicit deps - they may be omitted at registration, `ssdf.vw_flow_1` adds them dynamically.\
 \
 In tool, presents one thing - rep date. Each point when executing, rep date calculating for. It uses for information, and, for calculating points of dataflow will executed (further will be about). See table `ssdf.flow_rep_dttm` - one row per point of flow, with rep date, up to that the point is loaded. Rep date of a destination (stage) is min of rep dates of points, building it, and it is known only when all of them reported - see view `ssdf.vw_dest_rep_dttm`. Also table `ssdf.flow_rep_dttm_clc` keeps contributions of points per batch, for multi-tier readiness of a destination.\
 \
@@ -81,25 +83,26 @@ view has following calculated fields:
 So we can see, order of execution is undefined. On the idea, it resolves at moment of execution by the available resources/priorites of the points. Degree of parallelism is set by `ssdf.setting` (`max_parallel_points`, default 4; the limit is global over all running batches)\
 `priority` using in case when we can launch, 2 points for example, but have only 1 free thread - so point with higher 'priority' will be.\
 
-Load modes: "strict" or "full". Difference between then is in what in "strict" mode point is executed when all of it dependencies are executed in current batch (or have newer rep date) and in "full" mode only one dependencie (executed or has newer rep date) is enough.\
-Handling errors: errors handles as excluded from flow points - dependents are disabled according to the load mode politics.
+Reload policy ("clean model"). A point is always loaded when its rep date would increase (any input watermark is ahead of the point's output watermark) - regardless of policy. When the date does not increase, the per-point reload policy decides: "complete" - all of its dependencies are in the current batch; "any" - at least one; or a quorum - a sufficient subset of deps. The global default is `--reload-mode` ("complete" or "any"); `--override` sets the policy per point, so different points can use different policies in one run.\
+Handling errors: errors handles as excluded from flow points - dependents are disabled according to the same per-point policy (complete disables on any failed dep, any only when all deps failed, quorum on any failed quorum dep).
 
 ### Python launcher
 `framework/python/ssdf.py`_/opt/ssdf/default/ssdf.py
 
 Parameters:
-- `--mode` - "strict" or "full" (see Load modes above).
+- `--reload-mode` - "complete" or "any", the default reload policy (see Reload policy above).
 - `--procs` - array of names of processes. Process, here (in tool) is conditional way for separate different workload, but by default, data flow consider at all. So, if it null, data flow consider at all, if it given, data flow limits by given processes.
 - `--start-ids`. If it null, data flow starts by points having no dependencies, if it given - by then.
 - `--dests` - destinations (name:tier), that is will not generate data flow after them.
 - `--excls` - points (name:tier), to be excluded from executing data flow.
+- `--override` - JSON, per-point reload policy: `[{"point": <id or "NAME:TIER">, "policy": "complete"|"any"|[deps...]}]`. A quorum (the deps array) is also addressed by id or NAME:TIER and must be a subset of the point's real deps. Example: `[{"point": "smpl_dwh.dwh_debt:f", "policy": "any"}]`.
 - `--no-rep-dttm` - do not use rep date for calculating dependecies (if given, it will be considered only dependencies, runned in the batch). Rep dates are still recorded - the flag only excludes them from the calculation.
 - connection options: `--dbname`, `--host`, `--port`, `--user` - all optional. Resolution: CLI flags > `ssdf.toml` (`[connection]`, next to the scripts) > libpq environment/defaults (`PGDATABASE`, `PGSERVICE`, ...).
 
 some internals\
 the launcher calculates the closure of points to run (by dependencies and rep dates) and writes the plan into table `ssdf.batch_log` for current batch.\
 Then it executes points: each point runs in its own thread with its own client connection, via `ssdf.exec_id`. A point starts when all its inputs inside the batch are finished; after every completion the launcher re-checks pending points (tails and newly ready ones, ordered by priority) and launches as many as the global limit allows (`ssdf.setting`: `max_parallel_points`, default 4, counted over all batches; when the limit is hit and nothing of its own runs anymore, it waits `max_parallel_points_polling` seconds, default 5, and re-checks).\
-In case when the launcher see the error in runned code - it disables all related points of data flow (according to load mode politics - strict or full).\
+In case when the launcher see the error in runned code - it disables all related points of data flow (according to load mode politics - complete or any).\
 Batch state transitions are serialized with a PostgreSQL advisory lock; the points themselves execute outside the lock, in parallel.\
 \
 `ssdf.exec_id(in _id_batch bigint, in _id int, out _strt_dt timestamp)` - procedure, which executes given point of data flow. The launcher calls it for every point; it can be called also when you test created point in development.\
@@ -131,16 +134,18 @@ $$;
 ```
 executing flow (with `--path`; otherwise `/opt/ssdf/default/ssdf.py`, or from the project `python3 framework/python/ssdf.py`):
 ```
-# full flow in strict mode
-ssdf.py --mode strict
-# full flow in full mode
-ssdf.py --mode full
-# full flow starting from point id=4 in strict mode
-ssdf.py --mode strict --start-ids 4
-# process "Collection" in full mode
-ssdf.py --mode full --procs Collection
-# process "Collection" in strict mode
-ssdf.py --mode strict --procs Collection
+# full flow in complete mode
+ssdf.py --reload-mode complete
+# full flow in any mode
+ssdf.py --reload-mode any
+# full flow starting from point id=4 in complete mode
+ssdf.py --reload-mode complete --start-ids 4
+# process "Collection" in any mode
+ssdf.py --reload-mode any --procs Collection
+# process "Collection" in complete mode
+ssdf.py --reload-mode complete --procs Collection
+# per-point override: ams reloads on any input, dwh_debt (id=12) on a quorum of deps
+ssdf.py --reload-mode complete --override '[{"point": "smpl_dwh.ams_collection_event:f", "policy": "any"}, {"point": 12, "policy": ["smpl_dwh.srs_debt:f", "smpl_dwh.glb_debt:f"]}]'
 ```
 test scenarios (need the example DWH): `example/test/python/all_execs.py`, installed as `/opt/ssdf/default/test/example/all_execs.py`:
 ```

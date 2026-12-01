@@ -11,5 +11,11 @@ CREATE TABLE ssdf.flow (
     dest varchar(100) NOT NULL,
     dest_tier smallint NOT NULL,
     cond_col varchar(100),
-    rep_dttm_col varchar(100)
+    rep_dttm_col varchar(100),
+    -- when true, all previous stages of the same dest are implicit deps
+    -- (added dynamically in vw_flow_1); they may be omitted from deps
+    sync_object boolean NOT NULL DEFAULT false,
+    -- a point is uniquely its NAME:TIER (one builder per stage); deps/source
+    -- may still combine many inputs. Makes NAME:TIER addressing unambiguous.
+    CONSTRAINT flow_dest_tier_uniq UNIQUE (dest, dest_tier)
 );
